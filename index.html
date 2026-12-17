@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow, noarchive" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Khelar Khata Live — Live Cricket Matches</title>
+  <link rel="stylesheet" href="./home.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="brand-header">
+      <div class="brand-badge">KK</div>
+      <div>
+        <h1>Khelar Khata Live</h1>
+        <p class="subtitle">Select any live match below to watch the live score or share with friends</p>
+      </div>
+    </header>
+
+    <section id="matches-section" class="card">
+      <div class="section-row">
+        <div>
+          <h2>Available Live Matches</h2>
+          <p id="status-note" class="muted">Loading live matches...</p>
+        </div>
+        <div class="actions-inline">
+          <button id="refresh-btn" type="button" class="btn-secondary">Refresh</button>
+        </div>
+      </div>
+      <div id="matches-list" class="matches-list"></div>
+      <p id="empty-matches" class="muted" hidden>No matches are currently live. Tap "GO LIVE" in the Khelar Khata app to start broadcasting.</p>
+      <p id="error-msg" class="error-msg" hidden></p>
+    </section>
+
+    <section class="card test-card">
+      <h2>PRISM Mobile Overlay Preview</h2>
+      <p class="muted">
+        For PRISM Live Studio Mobile Web Source: default links use a transparent background so your camera shows through; click any match above or use Share Link for a dark background view.
+      </p>
+      <div class="test-links">
+        <a class="btn-secondary" href="./overlay.html?test=1" target="_blank" rel="noopener">Transparent Test Overlay</a>
+        <a class="btn-secondary" href="./overlay.html?test=1&bg=black" target="_blank" rel="noopener">Black BG Test (?bg=black)</a>
+      </div>
+    </section>
+  </main>
+
+  <script src="./config.js"></script>
+  <script src="./home.js"></script>
+</body>
+</html>
