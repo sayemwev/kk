@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>PeerJS Host</title>
+</head>
+<body>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"
+          onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';"></script>
+  <script>
+    (function () {
+      const MAX_CONNECTIONS = 5;
+      let peer = null;
+      let activeMatchId = "";
+      let activeIceServers = [];
+      let lastPayloadJson = "";
+      let isStopped = false;
+      let reconnectTimer = null;
+      let reconnectDelayMs = 2000;
+      const connections = new Map();
+
+      function notifyStatus(status, detail) {
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.onPeerStatus === "function") {
+            window.AndroidBridge.onPeerStatus(status, detail || "");
+          }
+        } catch (e) {}
+      }
+
+      function notifyConnCount() {
+        try {
+          if (window.AndroidBridge && typeof window.AndroidBridge.onConnectionCountChanged === "function") {
+            window.AndroidBridge.onConnectionCountChanged(connections.size);
+          }
+        } catch (e) {}
+      }
+
+      function clearReconnectTimer() {
+        if (reconnectTimer) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+      }
+
+      function scheduleReconnect() {
+        if (isStopped || !activeMatchId || reconnectTimer) return;
+        notifyStatus("RECONNECTING", "Reconnecting PeerJS...");
+        reconnectTimer = setTimeout(function () {
+          reconnectTimer = null;
+          if (isStopped) return;
+          if (peer && !peer.destroyed && peer.disconnected) {
+            try {
+              peer.reconnect();
+            } catch (e) {
+              createPeerInstance();
+            }
+          } else if (!peer || peer.destroyed) {
+            createPeerInstance();
+          }
+          reconnectDelayMs = Math.min(15000, reconnectDelayMs * 2);
+        }, reconnectDelayMs);
+      }
+
+      function closeAllConnections() {
+        connections.forEach(function (conn) {
+          try { conn.close(); } catch (e) {}
+        });
+        connections.clear();
+        notifyConnCount();
+      }
+
+      function createPeerInstance() {
+        if (isStopped || !activeMatchId) return;
+        if (typeof window.Peer !== "function") {
+          notifyStatus("ERROR", "PeerJS SDK failed to load");
+          scheduleReconnect();
+          return;
+        }
+
+        if (peer && !peer.destroyed) {
+          try { peer.destroy(); } catch (e) {}
+        }
+
+        const peerId = "kk-live-" + activeMatchId;
+        notifyStatus("CONNECTING", "");
+
+        peer = new window.Peer(peerId, {
+          debug: 1,
+          config: {
+            iceTransportPolicy: "relay",
+            iceServers: activeIceServers
+          }
+        });
+
+        peer.on("open", function () {
+          clearReconnectTimer();
+          reconnectDelayMs = 2000;
+          notifyStatus("LIVE", peerId);
+        });
+
+        peer.on("connection", function (conn) {
+          if (isStopped) {
+            try { conn.close(); } catch (e) {}
+            return;
+          }
+
+          // Strict 5-connection limit
+          if (connections.size >= MAX_CONNECTIONS) {
+            try { conn.close(); } catch (e) {}
+            return;
+          }
+
+          const key = conn.connectionId || (conn.peer + "_" + Date.now());
+          connections.set(key, conn);
+          notifyConnCount();
+
+          conn.on("open", function () {
+            if (isStopped) {
+              try { conn.close(); } catch (e) {}
+              return;
+            }
+            if (lastPayloadJson) {
+              try { conn.send(lastPayloadJson); } catch (e) {}
+            }
+            notifyConnCount();
+          });
+
+          // Read-only viewers: ignore all inbound messages from viewers
+          conn.on("data", function () {});
+
+          conn.on("close", function () {
+            connections.delete(key);
+            notifyConnCount();
+          });
+
+          conn.on("error", function () {
+            connections.delete(key);
+            notifyConnCount();
+          });
+        });
+
+        peer.on("disconnected", function () {
+          if (!isStopped) scheduleReconnect();
+        });
+
+        peer.on("close", function () {
+          if (!isStopped) scheduleReconnect();
+        });
+
+        peer.on("error", function (err) {
+          if (isStopped) return;
+          var msg = (err && err.type) ? err.type : "Peer error";
+          notifyStatus("RECONNECTING", msg);
+          scheduleReconnect();
+        });
+      }
+
+      window.HostBridge = {
+        startHost: function (matchId, iceServersJson) {
+          isStopped = false;
+          activeMatchId = matchId;
+          reconnectDelayMs = 2000;
+          clearReconnectTimer();
+          try {
+            activeIceServers = JSON.parse(iceServersJson || "[]");
+          } catch (e) {
+            activeIceServers = [];
+          }
+          createPeerInstance();
+        },
+        reconnectNow: function () {
+          if (isStopped || !activeMatchId) return;
+          reconnectDelayMs = 2000;
+          if (peer && !peer.destroyed && peer.disconnected) {
+            try { peer.reconnect(); } catch (e) { createPeerInstance(); }
+          } else if (!peer || peer.destroyed) {
+            createPeerInstance();
+          }
+        },
+        broadcastPayload: function (jsonStr) {
+          lastPayloadJson = jsonStr;
+          if (isStopped) return;
+          connections.forEach(function (conn, key) {
+            if (conn && conn.open) {
+              try {
+                conn.send(jsonStr);
+              } catch (e) {
+                connections.delete(key);
+              }
+            }
+          });
+          notifyConnCount();
+        },
+        stopHost: function () {
+          isStopped = true;
+          clearReconnectTimer();
+          var stopMsg = JSON.stringify({ matchStatus: "stopped", overlayMode: "hidden", forceSeq: true, seq: 999999999 });
+          connections.forEach(function (conn) {
+            if (conn && conn.open) {
+              try { conn.send(stopMsg); } catch (e) {}
+            }
+          });
+          closeAllConnections();
+          if (peer && !peer.destroyed) {
+            try { peer.destroy(); } catch (e) {}
+          }
+          peer = null;
+          activeMatchId = "";
+          lastPayloadJson = "";
+          notifyStatus("STOPPED", "");
+        }
+      };
+    })();
+  </script>
+</body>
+</html>
